@@ -1,0 +1,63 @@
+// In development, requests are forwarded to the backend via the "proxy"
+// entry in package.json, so relative paths reach it correctly regardless
+// of whether the page itself is being viewed through a host/port the
+// browser can otherwise reach directly (e.g. a preview environment that
+// only exposes the frontend's own origin). REACT_APP_API_BASE remains
+// available as an explicit override for anyone who does need to point at
+// a different backend origin.
+const API_BASE = process.env.REACT_APP_API_BASE || '';
+
+async function request(path, options) {
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: { 'Content-Type': 'application/json' },
+    ...options
+  });
+
+  const contentType = res.headers.get('content-type') || '';
+  let data = null;
+  if (contentType.includes('application/json')) {
+    data = await res.json().catch(() => null);
+  }
+
+  if (!res.ok || data === null) {
+    const message = (data && data.error) || `Request to ${path} failed with ${res.status}`;
+    throw new Error(message);
+  }
+  return data;
+}
+
+export function getRooms() {
+  return request('/api/rooms');
+}
+
+export function getArchivedRooms() {
+  return request('/api/rooms/archived');
+}
+
+export function restoreRoom(id) {
+  return request(`/api/rooms/${id}/restore`, { method: 'POST' });
+}
+
+export function createRoom(name, maxOccupants, pricePerNight) {
+  return request('/api/rooms', { method: 'POST', body: JSON.stringify({ name, maxOccupants, pricePerNight }) });
+}
+
+export function deleteRoom(id) {
+  return request(`/api/rooms/${id}`, { method: 'DELETE' });
+}
+
+export function renameRoom(id, name) {
+  return request(`/api/rooms/${id}/rename`, { method: 'PUT', body: JSON.stringify({ name }) });
+}
+
+export function bookRoom(roomId, guestName, nights, guests) {
+  return request(`/api/rooms/${roomId}/book`, { method: 'POST', body: JSON.stringify({ guestName, nights, guests }) });
+}
+
+export function cancelReservation(roomId, resId) {
+  return request(`/api/rooms/${roomId}/reservations/${resId}`, { method: 'DELETE' });
+}
+
+export function mergeRoom(sourceId, targetId) {
+  return request(`/api/rooms/${sourceId}/merge-into/${targetId}`, { method: 'POST' });
+}

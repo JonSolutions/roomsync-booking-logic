@@ -1,0 +1,185 @@
+diff --git a/backend/server.js b/backend/server.js
+index 40b60e3..fae0927 100644
+--- a/backend/server.js
++++ b/backend/server.js
+@@ -32,7 +32,7 @@ app.put('/api/rooms/:id/rename', (req, res) => {
+ });
+ 
+ app.delete('/api/rooms/:id', (req, res) => {
+-  const id = req.params.id;
++  const id = Number(req.params.id);
+   const result = store.archiveRoom(id);
+   if (result.error) {
+     return res.status(404).json({ error: result.error });
+diff --git a/backend/store.js b/backend/store.js
+index aaeab35..5d45ff7 100644
+--- a/backend/store.js
++++ b/backend/store.js
+@@ -13,20 +13,23 @@ function isNameTakenByAnotherActiveRoom(name, excludeId) {
+   return rooms.some((r) => r.id !== excludeId && !r.archived && r.name.toLowerCase() === lower);
+ }
+ 
++/**
++ * Enrich a room with its current occupant count and expected revenue,
++ * computed from its active (non-canceled) reservations.
++ */
+ function enrichRoom(room) {
++  const activeReservations = room.reservations.filter((r) => !r.canceled);
+   let currentOccupants = 0;
+   let expectedRevenue = 0;
+-  room.reservations.forEach((r) => {
++  activeReservations.forEach((r) => {
+     currentOccupants += r.guests;
+-    if (!r.canceled) {
+-      expectedRevenue += Math.floor(r.nights * room.pricePerNight * 100) / 100;
+-    }
++    expectedRevenue += r.nights * room.pricePerNight;
+   });
+   return {
+     ...room,
+     currentOccupants,
+-    expectedRevenue,
+-    reservations: room.reservations.filter((r) => !r.canceled)
++    expectedRevenue: Math.round(expectedRevenue * 100) / 100,
++    reservations: activeReservations
+   };
+ }
+ 
+@@ -45,6 +48,9 @@ function createRoom({ name, maxOccupants, pricePerNight }) {
+   if (!trimmedName || !Number.isFinite(numMax) || numMax <= 0 || !Number.isFinite(numPrice) || numPrice < 0) {
+     return { error: 'name, a positive occupant limit, and a non-negative price are required' };
+   }
++  if (isNameTakenByAnotherActiveRoom(trimmedName, null)) {
++    return { error: 'a room with this name already exists' };
++  }
+   const newRoom = {
+     id: nextRoomId++,
+     name: trimmedName,
+@@ -67,6 +73,9 @@ function renameRoom(id, newName) {
+   if (!trimmed) {
+     return { error: 'a room name is required' };
+   }
++  if (isNameTakenByAnotherActiveRoom(trimmed, id)) {
++    return { error: 'a room with this name already exists' };
++  }
+   room.name = trimmed;
+   return { room: enrichRoom(room) };
+ }
+@@ -80,11 +89,25 @@ function archiveRoom(id) {
+   return { room: enrichRoom(room) };
+ }
+ 
++/**
++ * Restoring an archived room brings it back into the active list, so it
++ * is blocked if its name now collides with an active room the same way
++ * creating or renaming one would be. A room that was merged into another
++ * room is a permanently different state from a plain archive: its
++ * reservations now live on the target room, so restoring it independently
++ * would double-represent the same guests across two active rooms at once.
++ */
+ function restoreRoom(id) {
+   const room = findRoom(id);
+   if (!room) {
+     return { error: `no room with id ${id}`, notFound: true };
+   }
++  if (room.mergedInto !== null) {
++    return { error: 'a room that was merged into another room cannot be restored on its own' };
++  }
++  if (isNameTakenByAnotherActiveRoom(room.name, id)) {
++    return { error: 'a room with this name already exists among active rooms' };
++  }
+   room.archived = false;
+   return { room: enrichRoom(room) };
+ }
+@@ -105,6 +128,29 @@ function mergeRooms(sourceId, targetId) {
+   if (source.id === target.id) {
+     return { error: 'cannot merge a room into itself' };
+   }
++  // Merging is an operation on two currently active rooms -- a room that
++  // is already archived (whether by a plain delete or by having been
++  // merged away itself) has no active bookings of its own left to
++  // meaningfully combine, and a target that is archived isn't a real,
++  // in-use room a guest could actually be placed into.
++  if (source.archived) {
++    return { error: 'the source room is already archived and cannot be merged' };
++  }
++  if (target.archived) {
++    return { error: 'the target room is archived and cannot receive a merge' };
++  }
++
++  const sourceActive = source.reservations.filter((r) => !r.canceled);
++  const targetActive = target.reservations.filter((r) => !r.canceled);
++  const sourceOccupants = sourceActive.reduce((sum, r) => sum + r.guests, 0);
++  const targetOccupants = targetActive.reduce((sum, r) => sum + r.guests, 0);
++
++  // Moving every active reservation from the source onto the target must
++  // not push the target's combined occupancy past its own capacity --
++  // merging two rooms doesn't expand either room's actual bed count.
++  if (targetOccupants + sourceOccupants > target.maxOccupants) {
++    return { error: 'merging would exceed the target room maximum capacity' };
++  }
+ 
+   target.reservations = target.reservations.concat(source.reservations);
+   source.reservations = [];
+@@ -130,7 +176,10 @@ function bookRoom(roomId, { guestName, nights, guests }) {
+     .filter((r) => !r.canceled)
+     .reduce((sum, r) => sum + r.guests, 0);
+ 
+-  if (currentOccupants + numGuests >= room.maxOccupants) {
++  // A booking that brings occupancy up to exactly the room's capacity
++  // must be accepted -- only a booking that would exceed capacity
++  // should be rejected.
++  if (currentOccupants + numGuests > room.maxOccupants) {
+     return { error: 'exceeds maximum room capacity' };
+   }
+ 
+diff --git a/frontend/src/App.css b/frontend/src/App.css
+index 1533405..8618647 100644
+--- a/frontend/src/App.css
++++ b/frontend/src/App.css
+@@ -37,6 +37,7 @@ body {
+   max-width: 1000px;
+   margin: 0 auto;
+   padding: 20px;
++  padding-top: 80px;
+ }
+ 
+ .room-card {
+diff --git a/frontend/src/App.js b/frontend/src/App.js
+index a877ed2..b684514 100644
+--- a/frontend/src/App.js
++++ b/frontend/src/App.js
+@@ -1,14 +1,21 @@
+-import React, { useCallback, useEffect, useState } from 'react';
++import React, { useCallback, useEffect, useRef, useState } from 'react';
+ import * as api from './api';
+ import './App.css';
+ 
+ function RoomCard({ room, bookForm, onFormChange, onDeleteRoom, onBook, onCancel, onRenameRoom, onMergeRoom, allRooms }) {
++  const isBookingRef = useRef(false);
+   const [renameValue, setRenameValue] = useState(room.name);
+   const [mergeTarget, setMergeTarget] = useState('');
+ 
+   async function handleBookSubmit(e) {
+     e.preventDefault();
+-    await onBook(room.id);
++    if (isBookingRef.current) return;
++    isBookingRef.current = true;
++    try {
++      await onBook(room.id);
++    } finally {
++      isBookingRef.current = false;
++    }
+   }
+ 
+   async function handleRenameSubmit(e) {
+@@ -219,6 +226,9 @@ export default function App() {
+     setError('');
+     try {
+       await api.cancelReservation(roomId, resId);
++      // Canceling a reservation changes both the occupancy count and the
++      // revenue estimate, so the whole room list is refreshed after it.
++      await fetchRooms();
+     } catch (err) {
+       setError(err.message);
+     }

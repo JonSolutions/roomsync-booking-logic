@@ -1,0 +1,46 @@
+schema_version = "1.1"
+
+[task]
+name = "roomsync/booking-logic-defects"
+description = "RoomSync is a hostel booking dashboard built around per-room occupancy limits and nightly pricing. Front desk staff manage dorm capacity and revenue estimates through it daily, and a cluster of real complaints exposed how far the underlying logic had drifted from what the product is meant to do: a booking that brings a room exactly to its occupancy limit is rejected as if it exceeded that limit, a five-night stay at a flat nightly rate drops a penny because the revenue total is computed with Math.floor instead of proper rounding, a canceled reservation keeps counting toward a room occupancy instead of being excluded once canceled, deleting a room silently does nothing because the route compares a string ID against a numeric one, canceling a reservation through the UI does not refresh the reservation list until the page is manually reloaded even though the cancellation succeeds on the backend, rapidly double-clicking a booking button logs the same reservation twice, the fixed top navigation bar visually covers the first room card because the content area has no top padding to clear it, and the room-rename feature allows a room to be created or renamed to a name that another active room already has, with no uniqueness check on any of those actions. Room deletion is a soft archive rather than a hard delete, with a matching restore action, and restoring an archived room does not check whether an active room has since taken its name, allowing two rooms with the same name to end up active side by side. A room-merge feature is meant to move one rooms reservations onto another and archive the source, but it does not check whether the combined occupancy would exceed the target rooms capacity before doing so, a room that was merged into another room can still be restored independently afterward, and the merge operation itself does not verify that either the source or the target room is currently active, allowing a merge into an already-archived room or a second merge of a room that has already been merged away."
+
+
+
+
+
+authors = [{ name = "Morgan Ellis" }]
+keywords = ["react", "express", "booking", "full-stack", "boundary-condition", "floating-point", "layout", "race-condition"]
+
+[metadata]
+category = "bug-fix"
+task_family = "full-stack-defect-bundle"
+source_repo = "roomsync"
+base_commit = "dc65e7941a1ba6018df2c06bc469a36b06d67bcd"
+fail_to_pass_count = 14
+pass_to_pass_count = 4
+skipped_meta_files = []
+
+[verifier]
+timeout_sec = 600.0
+user = "root"
+
+[verifier.env]
+
+[agent]
+timeout_sec = 1800.0
+user = "root"
+
+[solution]
+
+[solution.env]
+
+[environment]
+build_timeout_sec = 1200.0
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+gpus = 0
+gpu_types = []
+allow_internet = true
+
+[environment.env]
